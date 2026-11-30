@@ -6,7 +6,7 @@ use std::{
 };
 
 use anyhow::{ensure, Context};
-use argon2::password_hash::PasswordHash;
+use argon2::PasswordHash;
 use axum::{
     extract::{DefaultBodyLimit, Path as AxumPath, State},
     http::{
@@ -107,15 +107,15 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/login", get(auth::login_page).post(auth::login_form))
         .route("/logout", post(auth::logout_form))
         .route("/healthz", get(|| async { "ok" }))
-        .route("/api/roms/*path", get(storage::get_rom))
+        .route("/api/roms/{*path}", get(storage::get_rom))
         .route(
-            "/api/saves/*path",
+            "/api/saves/{*path}",
             get(storage::get_save)
                 .put(storage::put_save)
                 .layer(DefaultBodyLimit::max(MAX_SAVE_BYTES)),
         )
-        .route("/emulatorjs/data/*path", get(serve_emulatorjs))
-        .route("/*path", get(content_or_asset))
+        .route("/emulatorjs/data/{*path}", get(serve_emulatorjs))
+        .route("/{*path}", get(content_or_asset))
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(DefaultMakeSpan::new().level(Level::DEBUG))
@@ -417,6 +417,25 @@ async fn content_page(state: &AppState, headers: &HeaderMap, path: &str) -> Resp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn router_builds() {
+        // axum validates route patterns at runtime; this catches syntax drift
+        // (e.g. `/*path` vs `/{*path}`) at test time instead of on startup.
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let emulatorjs_path = fixtures.join("emulatorjs/data");
+        let systems = SystemRegistry::new(&emulatorjs_path, &HashMap::new()).unwrap();
+        let _ = router(AppState {
+            port: 0,
+            users: Arc::new(HashMap::new()),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+            login_limiter: Arc::new(LoginLimiter::new()),
+            roms_path: Arc::new(fixtures.clone()),
+            saves_path: Arc::new(fixtures),
+            emulatorjs_path: Arc::new(emulatorjs_path),
+            systems: Arc::new(systems),
+        });
+    }
 
     #[test]
     fn usernames_must_be_single_safe_path_components() {

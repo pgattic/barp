@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use argon2::{password_hash::PasswordHash, Argon2, PasswordVerifier};
+use argon2::{Argon2, PasswordHash, PasswordVerifier};
 use axum::{
     extract::{ConnectInfo, Form, Query, State},
     http::{
@@ -14,7 +14,7 @@ use axum::{
     response::{Html, IntoResponse, Redirect},
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use rand::{rngs::OsRng, RngCore};
+use rand::{rngs::SysRng, TryRng};
 use serde::Deserialize;
 use tokio::sync::Mutex;
 use tracing::{info, warn};
@@ -230,7 +230,9 @@ pub(crate) async fn maybe_user(state: &AppState, headers: &HeaderMap) -> Option<
 
 pub(crate) fn new_token() -> String {
     let mut bytes = [0_u8; 32];
-    OsRng.fill_bytes(&mut bytes);
+    SysRng
+        .try_fill_bytes(&mut bytes)
+        .expect("OS random number generator failed");
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
