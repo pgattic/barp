@@ -171,7 +171,6 @@ dependencies = [
  "argon2",
  "axum",
  "base64",
- "bytes",
  "clap",
  "mime_guess",
  "rand",

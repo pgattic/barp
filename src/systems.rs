@@ -114,11 +114,13 @@ impl SystemRegistry {
     pub(crate) fn len(&self) -> usize {
         self.by_folder.len()
     }
+}
 
-    pub(crate) fn supports_file(&self, system: &System, path: &Path) -> bool {
+impl System {
+    pub(crate) fn supports_file(&self, path: &Path) -> bool {
         path.extension()
             .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| system.extensions.contains(&extension.to_lowercase()))
+            .is_some_and(|extension| self.extensions.contains(&extension.to_lowercase()))
     }
 }
 
@@ -313,8 +315,8 @@ mod tests {
     fn uses_extensions_for_the_selected_system() {
         let registry = SystemRegistry::new(&test_emulatorjs_path(), &HashMap::new()).unwrap();
         let nes = registry.for_folder("nes").unwrap();
-        assert!(registry.supports_file(nes, Path::new("game.nes")));
-        assert!(!registry.supports_file(nes, Path::new("game.gba")));
+        assert!(nes.supports_file(Path::new("game.nes")));
+        assert!(!nes.supports_file(Path::new("game.gba")));
     }
 
     #[test]

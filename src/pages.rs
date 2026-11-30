@@ -49,7 +49,7 @@ pub(crate) async fn render_browse_page(
             && state
                 .systems
                 .for_path(raw_path)
-                .is_some_and(|system| state.systems.supports_file(system, &entry.path()))
+                .is_some_and(|system| system.supports_file(&entry.path()))
         {
             out.push(BrowseLink {
                 href: content_href(&join_path(raw_path, &name)),

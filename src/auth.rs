@@ -22,7 +22,7 @@ use tracing::{info, warn};
 use crate::{
     app::{AppError, AppState},
     config::EffectiveOptions,
-    pages::{content_href, render_login_page},
+    pages::render_login_page,
 };
 
 const SESSION_COOKIE: &str = "barp_session";
@@ -216,13 +216,8 @@ pub(crate) async fn logout_form(
 }
 
 pub(crate) async fn require_user(state: &AppState, headers: &HeaderMap) -> Result<User, AppError> {
-    let token = cookie_token(headers).ok_or(AppError::Unauthorized)?;
-    let sessions = state.sessions.lock().await;
-    let username = sessions.get(&token).ok_or(AppError::Unauthorized)?;
-    state
-        .users
-        .get(username)
-        .cloned()
+    maybe_user(state, headers)
+        .await
         .ok_or(AppError::Unauthorized)
 }
 
@@ -321,14 +316,21 @@ fn session_redirect_response(token: &str, next: &str) -> impl IntoResponse {
     (headers, Redirect::to(next))
 }
 
+/// Only allow same-origin absolute paths. Browsers treat `\` like `/` and
+/// strip tabs/newlines, so `/\evil.com` or `/\t/evil.com` would become a
+/// protocol-relative URL; control characters would also make the `Location`
+/// header invalid and panic `Redirect::to`.
 fn sanitize_next(next: Option<&str>) -> String {
-    let Some(next) = next else {
-        return "/".to_string();
-    };
-    if next.starts_with('/') && !next.starts_with("//") && !next.contains("://") {
-        next.to_string()
-    } else {
-        content_href("")
+    match next {
+        Some(next)
+            if next.starts_with('/')
+                && !next.starts_with("//")
+                && !next.contains("://")
+                && !next.chars().any(|c| c == '\\' || c.is_control()) =>
+        {
+            next.to_string()
+        }
+        _ => "/".to_string(),
     }
 }
 
@@ -372,5 +374,9 @@ mod tests {
         assert_eq!(sanitize_next(Some("/nes/game.nes")), "/nes/game.nes");
         assert_eq!(sanitize_next(Some("//example.com")), "/");
         assert_eq!(sanitize_next(Some("https://example.com")), "/");
+        assert_eq!(sanitize_next(Some("/\\example.com")), "/");
+        assert_eq!(sanitize_next(Some("/\t/example.com")), "/");
+        assert_eq!(sanitize_next(Some("/nes\nSet-Cookie: x")), "/");
+        assert_eq!(sanitize_next(None), "/");
     }
 }

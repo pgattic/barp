@@ -4,7 +4,7 @@ use std::{
 };
 
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     extract::{Path as AxumPath, State},
     http::{
         header::{self, HeaderMap},
@@ -12,7 +12,6 @@ use axum::{
     },
     response::Response,
 };
-use bytes::Bytes;
 use tokio::{
     fs,
     io::{AsyncReadExt, AsyncSeekExt, SeekFrom},
@@ -32,11 +31,8 @@ pub(crate) async fn get_rom(
     AxumPath(path): AxumPath<String>,
 ) -> Result<Response, AppError> {
     require_user(&state, &headers).await?;
-    let system = validate_system_path(&state.systems, &path)?;
+    validate_play_path(&state.systems, &path)?;
     let rom_path = join_checked(&state.roms_path, &path)?;
-    if !state.systems.supports_file(system, &rom_path) {
-        return Err(AppError::BadRequest("unrecognized ROM extension".into()));
-    }
     stream_file(rom_path, headers).await
 }
 
@@ -109,7 +105,7 @@ pub(crate) fn validate_play_path<'a>(
 ) -> Result<&'a System, AppError> {
     let system = validate_system_path(registry, path)?;
     let rom_path = join_checked(Path::new(""), path)?;
-    if !registry.supports_file(system, &rom_path) {
+    if !system.supports_file(&rom_path) {
         return Err(AppError::BadRequest("unrecognized ROM extension".into()));
     }
     Ok(system)

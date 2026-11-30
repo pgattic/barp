@@ -17,7 +17,7 @@
         "x86_64-linux"
         "aarch64-linux"
       ];
-      forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f system);
+      forAllSystems = nixpkgs.lib.genAttrs systems;
       cargoPackage = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).package;
       mkBuildContext =
         system:
@@ -105,12 +105,10 @@
         barp-emulatorjs = self.packages.${final.stdenv.hostPlatform.system}.emulatorjs;
       };
 
-      nixosModules.default =
-        { pkgs, ... }:
-        {
-          imports = [ ./nix/module.nix ];
-          nixpkgs.overlays = [ self.overlays.default ];
-        };
+      nixosModules.default = {
+        imports = [ ./nix/module.nix ];
+        nixpkgs.overlays = [ self.overlays.default ];
+      };
       checks = forAllSystems (
         system:
         let

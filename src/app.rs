@@ -193,6 +193,7 @@ pub(crate) async fn load_state(config_path: &Path) -> anyhow::Result<AppState> {
         shader = %options.shader,
         smooth = options.smooth,
         integer_scale = options.integer_scale,
+        four_score = options.four_score,
         "configuration validated"
     );
 
@@ -300,29 +301,20 @@ fn validate_username(username: &str) -> anyhow::Result<()> {
 }
 
 fn validate_emulatorjs_path(path: &Path) -> anyhow::Result<PathBuf> {
-    let emulatorjs_path = path.canonicalize().map_err(|err| {
-        anyhow::anyhow!(
-            "emulatorjs_path could not be resolved ({}): {err}",
-            path.display()
-        )
-    })?;
-    if !emulatorjs_path.is_dir() {
-        return Err(anyhow::anyhow!(
-            "emulatorjs_path is not a directory: {}",
+    let emulatorjs_path = path
+        .canonicalize()
+        .with_context(|| format!("emulatorjs_path could not be resolved ({})", path.display()))?;
+    ensure!(
+        emulatorjs_path.is_dir(),
+        "emulatorjs_path is not a directory: {}",
+        emulatorjs_path.display()
+    );
+    for required in ["loader.js", "cores/cores.json"] {
+        ensure!(
+            emulatorjs_path.join(required).is_file(),
+            "emulatorjs_path is missing {required}: {}",
             emulatorjs_path.display()
-        ));
-    }
-    if !emulatorjs_path.join("loader.js").is_file() {
-        return Err(anyhow::anyhow!(
-            "emulatorjs_path is missing loader.js: {}",
-            emulatorjs_path.display()
-        ));
-    }
-    if !emulatorjs_path.join("cores/cores.json").is_file() {
-        return Err(anyhow::anyhow!(
-            "emulatorjs_path is missing cores/cores.json: {}",
-            emulatorjs_path.display()
-        ));
+        );
     }
     Ok(emulatorjs_path)
 }
@@ -350,7 +342,7 @@ async fn content_or_asset(
     }
 
     let normalized = normalize_content_path(&path);
-    if path.ends_with('/') && path != normalized && !normalized.is_empty() {
+    if path.ends_with('/') && !normalized.is_empty() {
         return Redirect::to(&content_href(&normalized)).into_response();
     }
 
