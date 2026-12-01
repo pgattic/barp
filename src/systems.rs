@@ -319,6 +319,66 @@ mod tests {
         assert!(!nes.supports_file(Path::new("game.gba")));
     }
 
+    /// Every advertised system must be exercised by `nix run .#system-tests`.
+    #[test]
+    fn every_builtin_system_has_a_test_rom() {
+        #[derive(Deserialize)]
+        struct Manifest {
+            roms: Vec<Rom>,
+        }
+        #[derive(Deserialize)]
+        struct Rom {
+            system: String,
+        }
+        let manifest_path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/systems/roms.json");
+        let manifest: Manifest =
+            serde_json::from_str(&std::fs::read_to_string(manifest_path).unwrap()).unwrap();
+        let registry = SystemRegistry::new(&test_emulatorjs_path(), &HashMap::new()).unwrap();
+        let tested: HashSet<&str> = manifest
+            .roms
+            .iter()
+            .map(|rom| {
+                registry
+                    .for_folder(&rom.system)
+                    .unwrap_or_else(|| panic!("test ROM folder {} is not a system", rom.system))
+                    .core
+                    .as_str()
+            })
+            .collect();
+        for builtin in builtin_systems() {
+            assert!(
+                tested.contains(builtin.target),
+                "built-in system {} has no test ROM in tests/systems/roms.json",
+                builtin.target
+            );
+        }
+    }
+
+    /// Runs against the real EmulatorJS build when BARP_EMULATORJS_PATH is set
+    /// (`nix flake check` does this); the fixture has metadata but no cores.
+    #[test]
+    fn builtin_cores_ship_with_emulatorjs() {
+        let Some(emulatorjs_path) = std::env::var_os("BARP_EMULATORJS_PATH") else {
+            return;
+        };
+        let emulatorjs_path = PathBuf::from(emulatorjs_path);
+        SystemRegistry::new(&emulatorjs_path, &HashMap::new())
+            .expect("built-in systems resolve against the real cores.json");
+        for builtin in builtin_systems() {
+            let core = emulatorjs_path
+                .join("cores")
+                .join(format!("{}-wasm.data", builtin.default_core));
+            assert!(
+                core.is_file(),
+                "{} needs core {}, but {} is missing",
+                builtin.target,
+                builtin.default_core,
+                core.display()
+            );
+        }
+    }
+
     #[test]
     fn carries_thread_requirements_from_core_metadata() {
         let mappings = HashMap::from([("dos".to_string(), "dosbox_pure".to_string())]);

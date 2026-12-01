@@ -138,6 +138,30 @@ Default config path is `config.json`; override with `--config`. Same shape as
 
 Build the image yourself with `nix build .#barp-docker` then `docker load < result`.
 
+## Testing
+
+`cargo test` (or `nix flake check`) covers the server. Every built-in system is
+also tested end to end in a real browser:
+
+```sh
+nix run .#system-tests                   # all systems (~4 minutes)
+nix run .#system-tests -- gba snes       # just these
+nix run .#system-tests -- --headed nes   # watch it in a browser window
+```
+
+It downloads one free homebrew ROM per system (listed with sources and licenses
+in `tests/systems/roms.json`, checksum-verified, cached in
+`~/.cache/barp-system-tests`), starts a throwaway BARP server, and in headless
+Chromium checks for each system that the game boots, draws a picture, reacts to
+input, and that save states and battery saves round-trip through the server. It
+also checks that a game that fails to boot never overwrites an existing save.
+Results and screenshots land in `target/system-tests/report.html`. Look at the
+screenshots too, because wrong colours or garbage graphics still pass the
+automated checks.
+
+Adding a built-in system means adding a test ROM for it; `cargo test` fails
+until you do.
+
 ## AI Usage Disclaimer
 
 This project was made with help from artificial intelligence. However, all major

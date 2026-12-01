@@ -100,6 +100,40 @@
         }
       );
 
+      # Boots a homebrew ROM for every built-in system in headless Chromium.
+      # Needs network access to download the test ROMs (cached afterwards).
+      #   nix run .#system-tests                  # all systems
+      #   nix run .#system-tests -- gba snes      # a subset
+      #   nix run .#system-tests -- --headed nes  # watch it run
+      apps = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          inherit (self.packages.${system}) barp emulatorjs;
+          python = pkgs.python3.withPackages (ps: [
+            ps.pillow
+            ps.playwright
+          ]);
+          runner = pkgs.writeShellApplication {
+            name = "barp-system-tests";
+            text = ''
+              export PLAYWRIGHT_BROWSERS_PATH=${pkgs.playwright-driver.browsers}
+              export PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=true
+              exec ${python}/bin/python3 ${./tests/systems}/run.py \
+                --barp ${barp}/bin/barp \
+                --emulatorjs ${emulatorjs} \
+                "$@"
+            '';
+          };
+        in
+        {
+          system-tests = {
+            type = "app";
+            program = "${runner}/bin/barp-system-tests";
+          };
+        }
+      );
+
       overlays.default = final: _prev: {
         barp = self.packages.${final.stdenv.hostPlatform.system}.barp;
         barp-emulatorjs = self.packages.${final.stdenv.hostPlatform.system}.emulatorjs;
@@ -127,6 +161,15 @@
             // {
               inherit src cargoArtifacts;
               cargoClippyExtraArgs = "--all-targets -- --deny warnings";
+            }
+          );
+          # Unit tests, plus a check that every built-in system's core ships
+          # in the EmulatorJS build we package.
+          test = craneLib.cargoTest (
+            commonArgs
+            // {
+              inherit src cargoArtifacts;
+              BARP_EMULATORJS_PATH = self.packages.${system}.emulatorjs;
             }
           );
           fmt = craneLib.cargoFmt {

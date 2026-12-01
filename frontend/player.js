@@ -27,7 +27,10 @@ let lastSramWrite = Promise.resolve();
 let lastSramSignature = null;
 let pendingSramSignature = null;
 let sramWriteFailed = false;
-let restoreFailed = false;
+// Until the server's battery save has been restored into the running core,
+// the core's save RAM is blank. Uploading it then would overwrite real progress
+// (e.g. when the game fails to boot, EmulatorJS still fires "exit").
+let sramReady = false;
 let exiting = false;
 
 window.EJS_player = "#game";
@@ -90,15 +93,13 @@ window.EJS_onLoadState = async () => {
 window.EJS_onGameStart = async () => {
   try {
     await restoreSram();
+    sramReady = true;
   } catch (error) {
-    restoreFailed = true;
     console.error("Could not restore battery save", error);
+    // Leave sramReady off: uploading now would replace the save we failed to
+    // restore with whatever blank state the core booted into.
+    notify("Battery save could not be loaded — autosave is off this session");
   } finally {
-    // Uploading now would replace a save we failed to restore with whatever
-    // blank state the core booted into.
-    if (restoreFailed) {
-      notify("Battery save could not be loaded — autosave is off this session");
-    }
     applyGamepadDefaults();
     applyDisplay();
   }
@@ -110,7 +111,7 @@ window.EJS_ready = () => {
   const emu = window.EJS_emulator;
   emu.on("exit", exitToBrowser);
   emu.on("saveSaveFiles", (data) => {
-    if (!restoreFailed) queueSramWrite(data).catch(console.error);
+    queueSramWrite(data).catch(console.error);
   });
   patchRetroArchConfig();
   patchCoreSettingsFile();
@@ -379,7 +380,7 @@ function flushSram() {
 }
 
 function queueSramWrite(data) {
-  if (data == null) return lastSramWrite;
+  if (!sramReady || data == null) return lastSramWrite;
   const body = data instanceof Uint8Array ? data : new Uint8Array(data);
   if (body.byteLength === 0) return lastSramWrite;
 
@@ -427,6 +428,9 @@ function sramSignature(bytes) {
 
 function exitToBrowser() {
   if (exiting) return;
+  // EmulatorJS also fires "exit" when the game fails to start. Stay on the
+  // page so its error message is visible instead of bouncing to the library.
+  if (window.EJS_emulator?.failedToStart) return;
   exiting = true;
 
   // EmulatorJS unmounts its save filesystem and aborts the core right after

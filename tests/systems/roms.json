@@ -1,0 +1,130 @@
+{
+  "_comment": "One freely downloadable homebrew/test ROM per built-in system. Raw GitHub URLs are pinned to a commit; every file is checked against sha256. `member` picks the ROM out of a zip. `sram` means the cart has battery-backed save RAM, so the battery-save round trip is tested. `animated` means the picture should change on its own (an attract mode or demo loop) without input.",
+  "roms": [
+    {
+      "system": "nes",
+      "name": "240p Test Suite (NES)",
+      "url": "https://github.com/pinobatch/240p-test-mini/releases/download/v0.23/240pee.nes",
+      "sha256": "04f01d7372f66ea2befe325b9bd655a9fcc395a31fa46d9466286bb8f9d2e62e",
+      "license": "zlib",
+      "source": "https://github.com/pinobatch/240p-test-mini"
+    },
+    {
+      "system": "snes",
+      "name": "Mode 7 Rotate/Zoom demo",
+      "url": "https://raw.githubusercontent.com/PeterLemon/SNES/350b394e86ec5d62f600b5cbf64cdce3721bb6ef/PPU/Mode7/RotZoom/RotZoom.sfc",
+      "sha256": "d5580870e152046ca838fa276568e10c671be63b1db0285030a53dc7864cc4c0",
+      "license": "unspecified (published source)",
+      "source": "https://github.com/PeterLemon/SNES"
+    },
+    {
+      "system": "n64",
+      "name": "RDP Fill Triangle Cube",
+      "url": "https://raw.githubusercontent.com/PeterLemon/N64/7085543e4a19d8c539fc9e0a4d2869e788b4ed4b/RDP/16BPP/Triangle/Cube/FillTriangle320x240/CubeFillTriangle16BPP320X240.N64",
+      "sha256": "884a256638e0932ea560ca085df946d6502ee56e64e6e0eadfd3899b66326259",
+      "license": "Unlicense",
+      "source": "https://github.com/PeterLemon/N64"
+    },
+    {
+      "system": "gb",
+      "name": "µCity",
+      "url": "https://github.com/AntonioND/ucity/releases/download/v1.3/ucity.gbc",
+      "sha256": "9422ee2ca7b7ea1d46b58b2a429fff3f354dfd3e732dee1e7ae6220f148ce6e0",
+      "license": "GPL-3.0",
+      "source": "https://github.com/AntonioND/ucity",
+      "sram": true
+    },
+    {
+      "system": "gba",
+      "name": "240p Test Suite (GBA)",
+      "url": "https://github.com/pinobatch/240p-test-mini/releases/download/v0.23/240pee_mb.gba",
+      "sha256": "47844f7140738a06f8f3bc09780da3ab095539a250b870f614feed561d9d6f34",
+      "license": "zlib",
+      "source": "https://github.com/pinobatch/240p-test-mini"
+    },
+    {
+      "system": "vb",
+      "name": "Capitán Sevilla 3D (public demo)",
+      "url": "https://github.com/VUEngine/Capitan-Sevilla-3D/releases/download/v1.0/Capitan.Sevilla.3D.Public.Demo.vb.zip",
+      "sha256": "f3765289d81e5bc767e9adea20310f5b9ee038a7623877bc49a0e282a1af05fe",
+      "member": "Capitan Sevilla 3D Public Demo.vb",
+      "license": "unspecified (repo is MIT)",
+      "source": "https://github.com/VUEngine/Capitan-Sevilla-3D"
+    },
+    {
+      "system": "sms",
+      "name": "DataStorm",
+      "url": "https://github.com/haroldo-ok/datastorm/releases/download/v1.00/DataStorm-SMS-1.00.zip",
+      "sha256": "d9161932007b397147a2f4bbd3331c28fcd4ba6bbff4e357eb66feed5b8af518",
+      "member": "datastorm.sms",
+      "license": "Apache-2.0",
+      "source": "https://github.com/haroldo-ok/datastorm"
+    },
+    {
+      "system": "gg",
+      "name": "Tunnel",
+      "url": "https://github.com/liamhays/tunnel/releases/download/v1.0/tunnel.gg",
+      "sha256": "becd29c22054b670f78aaed8e7c168c2388bea01d719e041ee77e0f2ff09cb73",
+      "license": "GPL-3.0",
+      "source": "https://github.com/liamhays/tunnel"
+    },
+    {
+      "system": "genesis",
+      "name": "Cave Story (Doukutsu Monogatari MD)",
+      "url": "https://github.com/andwn/cave-story-md/releases/download/v0.8.8/doukutsu-en.gen",
+      "sha256": "053ed9009b47512972d7fd0954f3c251774422be8be6eb8df90f39fe22b50061",
+      "license": "freeware port of a freeware game",
+      "source": "https://github.com/andwn/cave-story-md",
+      "sram": true
+    },
+    {
+      "system": "32x",
+      "name": "HexGL 32X",
+      "url": "https://github.com/haroldo-ok/hexgl-32x/releases/download/v0.0.1/hexgl32x.0.0.1.32x.zip",
+      "sha256": "bb33c17a666f472e65a8cfd99559a98e908a59b99f8920be71830e274bfbdd2a",
+      "member": "hexgl32x.0.0.1.32x",
+      "license": "MIT",
+      "source": "https://github.com/haroldo-ok/hexgl-32x"
+    },
+    {
+      "system": "atari2600",
+      "name": "Pipes 2600",
+      "url": "https://raw.githubusercontent.com/albf/pipes-2600/ea0e19620cac11bbb54482b3482dc31edc79c6ac/pipe2600.bin",
+      "sha256": "5313fe8d2733d7d8e0ce5b53c4708552b8fb4daffe25fb5fb841cee350e7ff60",
+      "license": "MIT",
+      "source": "https://github.com/albf/pipes-2600"
+    },
+    {
+      "system": "atari7800",
+      "name": "2048",
+      "url": "https://raw.githubusercontent.com/raz0red/js7800/2c1b91468a63dc56b6a2350c5dd3e585ed10dffe/site/deploy/roms/2048.a78",
+      "sha256": "200884355811ea9fb31fd9680e0f2d541017f166ed62384ded0a1d33f291530c",
+      "license": "homebrew bundled with js7800 (GPL-2.0 repo)",
+      "source": "https://github.com/raz0red/js7800"
+    },
+    {
+      "system": "pce",
+      "name": "Kaiju Siege: Manhattan",
+      "url": "https://raw.githubusercontent.com/xenocide21/Kaiju-Siege-Manhattan/63996ed202fd0c8a0ef93887700ca11a5993981a/rom/kaiju_siege_manhattan.pce",
+      "sha256": "bcbe1c0881e858750dd8cf16e437fe6b47801069b55d29bd857f6f3934ce8a09",
+      "license": "MIT",
+      "source": "https://github.com/xenocide21/Kaiju-Siege-Manhattan"
+    },
+    {
+      "system": "ngp",
+      "name": "Stargunner",
+      "url": "https://raw.githubusercontent.com/Tixul/Stargunner/67324771976a8d4a510788fcb041112c1d7ef7b8/Stargunner.ngc",
+      "sha256": "089e2d9520dc2f84d34a33b1dfa1710eb9a429d90b3b0a195a06ccab89c9022f",
+      "license": "MIT",
+      "source": "https://github.com/Tixul/Stargunner"
+    },
+    {
+      "system": "ws",
+      "name": "Wondercell",
+      "url": "https://github.com/joffb/wondercell/releases/download/v0.2/wondercell.wsc",
+      "sha256": "6491b959bb73cc7afbe46e95a923bcf6634bcaea3f8d1153dd24fb218b485aa5",
+      "license": "unspecified (published source)",
+      "source": "https://github.com/joffb/wondercell"
+    }
+  ]
+}
