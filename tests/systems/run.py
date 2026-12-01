@@ -325,11 +325,21 @@ def test_system(context, base: str, entry: dict, rom_rel: str, work: Path, out: 
               const emu = window.EJS_emulator, c = emu.canvas, gm = emu.gameManager;
               return {
                 native: [gm.getVideoDimensions('width'), gm.getVideoDimensions('height')],
+                aspect: gm.getVideoDimensions('aspect'),
                 canvas: [c.width, c.height],
                 css: [parseFloat(c.style.width) || null, parseFloat(c.style.height) || null],
               };
             }"""
         )
+        geo = result.geometry
+        if geo.get("aspect") and all(geo.get("css") or [None]):
+            shown = geo["css"][0] / geo["css"][1]
+            if abs(shown / geo["aspect"] - 1) < 0.02:
+                result.add("aspect ratio", PASS, f"{shown:.3f} (core reports {geo['aspect']:.3f})")
+            else:
+                result.add("aspect ratio", FAIL, f"shown at {shown:.3f}, core reports {geo['aspect']:.3f}")
+        else:
+            result.add("aspect ratio", WARN, f"could not measure: {geo}")
 
         # 4. Save state round trip.
         supports = page.evaluate("() => window.EJS_emulator.gameManager.supportsStates()")

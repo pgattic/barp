@@ -156,11 +156,9 @@ function patchRetroArchConfig() {
   const original = GameManager.prototype.getRetroArchCfg;
   GameManager.prototype.getRetroArchCfg = function patchedRetroArchCfg() {
     let cfg = original.call(this);
-    // EmulatorJS/RetroArch default aspect_ratio_index is 22 (Core Provided).
-    // Many CRT-era cores then apply non-square PAR (e.g. fceumm "8:7 PAR"),
-    // which stretches pixels. 21 is 1:1 PAR (square pixels) for every core.
-    cfg += 'aspect_ratio_index = "21"\n';
-    cfg += "video_force_aspect = true\n";
+    // Aspect ratio is left at RetroArch's default (Core Provided), so CRT-era
+    // systems get the display shape the core reports (e.g. 4:3 on the NES)
+    // rather than square pixels.
     cfg += `video_scale_integer = ${integerScale ? "true" : "false"}\n`;
     // fceumm connects players 3-4 only for games its Four Score CRC database
     // recognizes, which misses homebrew. Setting those ports to Gamepad
@@ -320,25 +318,27 @@ function applyDisplay() {
   canvas.style.imageRendering = smooth ? "auto" : "pixelated";
 
   const gm = window.EJS_emulator.gameManager;
-  // Use framebuffer width/height (1:1 pixels), not getVideoDimensions("aspect"),
-  // which follows the core's PAR and stays wrong even when RA is set to 1:1.
+  // The core's display aspect ratio, which accounts for non-square pixels
+  // (e.g. the NES's 256x224 framebuffer is shown at 4:3, not 8:7).
   const nativeWidth = gm?.getVideoDimensions?.("width") || canvas.width || 0;
   const nativeHeight = gm?.getVideoDimensions?.("height") || canvas.height || 0;
   const box = document.querySelector("#game");
   const maxWidth = box?.clientWidth || window.innerWidth;
   const maxHeight = box?.clientHeight || window.innerHeight;
   if (!nativeWidth || !nativeHeight || !maxWidth || !maxHeight) return;
+  const aspect = gm?.getVideoDimensions?.("aspect") || nativeWidth / nativeHeight;
 
-  const aspect = nativeWidth / nativeHeight;
   let width;
   let height;
   if (integerScale) {
+    // Non-square pixels cannot be integer-scaled on both axes. Like
+    // RetroArch, scale the height by a whole number and let width follow.
     const scale = Math.max(
       1,
-      Math.floor(Math.min(maxWidth / nativeWidth, maxHeight / nativeHeight)),
+      Math.floor(Math.min(maxHeight / nativeHeight, maxWidth / (nativeHeight * aspect))),
     );
-    width = nativeWidth * scale;
     height = nativeHeight * scale;
+    width = Math.round(height * aspect);
   } else if (maxWidth / maxHeight > aspect) {
     height = maxHeight;
     width = height * aspect;
