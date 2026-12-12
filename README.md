@@ -125,16 +125,51 @@ Default config path is `config.json`; override with `--config`. Same shape as
 | --- | --- |
 | `roms_path` / `saves_path` | Required. Absolute or relative paths. |
 | `emulatorjs_path` | Required. EmulatorJS `data/` dir (must contain `loader.js`). The Docker image and NixOS module take care of this field for you. |
+| `address` | Optional; listen address, default `"0.0.0.0"`. Use `"127.0.0.1"` behind a reverse proxy on the same host (the NixOS module does this unless `openFirewall` is set). |
 | `port` | Optional; default `3000`. |
+| `public_url` | Optional; external origin such as `"https://roms.example.com"` (no path). Required for OIDC. An `https://` URL marks the session cookie `Secure` and pins the expected `Origin` of form posts. |
+| `trusted_proxies` | Optional; IPs/CIDRs of reverse proxies whose `X-Forwarded-For` / `X-Forwarded-Proto` are believed (login rate limiting, `Secure` cookies). Default `[]`: forwarded headers are ignored. |
+| `oidc` | Optional; OpenID Connect login, see below. |
 | `default_options` | Optional. `shader` is an EmulatorJS shader name or `"disabled"`; `smooth` / `integer_scale` control upscaling; `four_score` forces NES players 3–4 on (ignored elsewhere). |
 | `system_mappings` | Optional. Map a roms folder name to a builtin system target (`nes`, `snes`, …) or a concrete EmulatorJS core (`fceumm`, `pcsx_rearmed`, …). |
-| `users` | Required; at least one. Each user needs exactly one of `password_hash` or `password_hash_file`. `option_overrides` merges over `default_options`. |
+| `users` | Required; at least one (unless `oidc.auto_create_users`). Each user needs exactly one of `password_hash` or `password_hash_file`, or neither for an OIDC-only user. `option_overrides` merges over `default_options`. |
+
+### Single sign-on (OIDC, e.g. Kanidm)
+
+```json
+"public_url": "https://roms.example.com",
+"oidc": {
+  "issuer": "https://idm.example.com/oauth2/openid/barp",
+  "client_id": "barp",
+  "client_secret_file": "/run/secrets/barp-oidc",
+  "display_name": "Kanidm",
+  "allowed_groups": ["barp_users"]
+}
+```
+
+The login page gets a "Sign in with `display_name`" button. BARP uses the
+authorization code flow with PKCE (S256), `state` and `nonce`, and accepts ES256
+/ RS256 / EdDSA-signed ID tokens. Register
+`<public_url>/auth/oidc/callback` as the client's redirect URL.
+
+- The `username_claim` (default `preferred_username`) must match a key in
+  `users`; that user may have no password at all. Set
+  `"auto_create_users": true` to let unknown (path-safe) usernames in with
+  `default_options`.
+- If `allowed_groups` is set, the `groups_claim` (default `groups`) must contain
+  one of them, and the `groups` scope is requested. A name without `@` matches
+  Kanidm's `name@domain` entries.
+- Other keys: `scopes` (default `["openid", "profile"]`), `groups_claim`.
+- Outbound HTTPS uses the system CA store (`/etc/ssl/certs`, or
+  `SSL_CERT_FILE`).
 
 - **Docker:** mount `/config/config.json`, `/roms`, `/saves`. EmulatorJS is
   built-in. Image user is UID `1000`.
 - **Logs:** stderr (systemd journal on NixOS). `RUST_LOG=barp=debug` for more.
 - **Reverse proxy:** allow large bodies (save states up to 64 MiB). nginx:
   `client_max_body_size 64m;` (or NixOS `services.nginx.clientMaxBodySize = "64m"`).
+  Set `public_url`, and list the proxy in `trusted_proxies` so login rate
+  limiting sees real client addresses.
 
 Build the image yourself with `nix build .#barp-docker` then `docker load < result`.
 

@@ -8,7 +8,11 @@ dockerTools.buildLayeredImage {
   name = "ghcr.io/pgattic/barp";
   tag = barp.version;
 
-  contents = [ barp ];
+  # CA roots for outbound HTTPS (OIDC discovery and token requests).
+  contents = [
+    barp
+    dockerTools.caCertificates
+  ];
 
   # EmulatorJS at a stable /emulatorjs path (not a /nix/store path) so
   # host-mounted config.json can reference it. Empty dirs are mount points.

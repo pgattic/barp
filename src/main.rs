@@ -1,6 +1,7 @@
 mod app;
 mod auth;
 mod config;
+mod oidc;
 mod pages;
 mod storage;
 mod systems;
@@ -51,7 +52,7 @@ fn init_tracing() {
 async fn run(cli: Cli) -> Result<()> {
     info!(config = %cli.config.display(), "loading configuration");
     let state = load_state(&cli.config).await?;
-    let addr = SocketAddr::from(([0, 0, 0, 0], state.port));
+    let addr = SocketAddr::new(state.address, state.port);
     let app = router(state);
 
     let listener = tokio::net::TcpListener::bind(addr)

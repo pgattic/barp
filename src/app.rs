@@ -1,11 +1,12 @@
 use std::{
     collections::HashMap,
     io,
+    net::IpAddr,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use anyhow::{ensure, Context};
+use anyhow::{bail, ensure, Context};
 use argon2::PasswordHash;
 use axum::{
     extract::{DefaultBodyLimit, Path as AxumPath, State},
@@ -13,18 +14,24 @@ use axum::{
         header::{self, HeaderMap, HeaderName, HeaderValue},
         StatusCode,
     },
+    middleware,
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
     Json, Router,
 };
+use reqwest::Url;
 use rust_embed::RustEmbed;
-use tokio::{fs, sync::Mutex};
+use tokio::{
+    fs,
+    sync::{Mutex, Semaphore},
+};
 use tower_http::trace::{DefaultMakeSpan, DefaultOnFailure, DefaultOnResponse, TraceLayer};
 use tracing::{error, info, warn, Level};
 
 use crate::{
-    auth::{self, maybe_user, LoginLimiter, User},
-    config::{effective_options, Config, PasswordHashSource, UserConfig},
+    auth::{self, maybe_user, HttpSettings, LoginLimiter, SessionStore, User},
+    config::{effective_options, Config, EffectiveOptions, PasswordHashSource, UserConfig},
+    oidc::{self, OidcClient},
     pages::{content_href, normalize_content_path, render_browse_page, render_play_page},
     storage::{self, join_checked, save_path_for_rom, validate_play_path},
     systems::SystemRegistry,
@@ -42,10 +49,16 @@ const MAX_SAVE_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Clone)]
 pub(crate) struct AppState {
+    pub(crate) address: IpAddr,
     pub(crate) port: u16,
     pub(crate) users: Arc<HashMap<String, User>>,
-    pub(crate) sessions: Arc<Mutex<HashMap<String, String>>>,
+    /// Options for OIDC users that are not listed in `users`.
+    pub(crate) default_options: EffectiveOptions,
+    pub(crate) sessions: Arc<SessionStore>,
     pub(crate) login_limiter: Arc<LoginLimiter>,
+    pub(crate) password_checks: Arc<Semaphore>,
+    pub(crate) http: Arc<HttpSettings>,
+    pub(crate) oidc: Option<Arc<OidcClient>>,
     pub(crate) roms_path: Arc<PathBuf>,
     pub(crate) saves_path: Arc<PathBuf>,
     pub(crate) emulatorjs_path: Arc<PathBuf>,
@@ -106,6 +119,8 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/", get(index))
         .route("/login", get(auth::login_page).post(auth::login_form))
         .route("/logout", post(auth::logout_form))
+        .route(oidc::LOGIN_PATH, get(oidc::oidc_login))
+        .route(oidc::CALLBACK_PATH, get(oidc::oidc_callback))
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/roms/{*path}", get(storage::get_rom))
         .route(
@@ -116,6 +131,10 @@ pub(crate) fn router(state: AppState) -> Router {
         )
         .route("/emulatorjs/data/{*path}", get(serve_emulatorjs))
         .route("/{*path}", get(content_or_asset))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::guard_requests,
+        ))
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(DefaultMakeSpan::new().level(Level::DEBUG))
@@ -132,8 +151,12 @@ pub(crate) async fn load_state(config_path: &Path) -> anyhow::Result<AppState> {
     let config: Config = serde_json::from_str(&config_text)
         .with_context(|| format!("invalid JSON configuration in {}", config_path.display()))?;
     ensure!(
-        !config.users.is_empty(),
-        "configuration must contain at least one user"
+        !config.users.is_empty()
+            || config
+                .oidc
+                .as_ref()
+                .is_some_and(|oidc| oidc.auto_create_users),
+        "configuration must contain at least one user (or oidc.auto_create_users)"
     );
 
     let roms_path = config.roms_path.canonicalize().with_context(|| {
@@ -168,10 +191,17 @@ pub(crate) async fn load_state(config_path: &Path) -> anyhow::Result<AppState> {
         .context("failed to load EmulatorJS system registry")?;
     validate_rom_folders(&roms_path, &systems).await?;
 
+    let public_origin = config
+        .public_url
+        .as_deref()
+        .map(parse_public_url)
+        .transpose()?;
+
+    let oidc_enabled = config.oidc.is_some();
     let mut users = HashMap::new();
     for (username, user) in &config.users {
         validate_username(username)?;
-        let password_hash = load_password_hash(username, user).await?;
+        let password_hash = load_password_hash(username, user, oidc_enabled).await?;
         users.insert(
             username.clone(),
             User {
@@ -182,11 +212,28 @@ pub(crate) async fn load_state(config_path: &Path) -> anyhow::Result<AppState> {
         );
     }
 
+    let oidc = match config.oidc.clone() {
+        Some(oidc_config) => {
+            let Some(origin) = public_origin.as_deref() else {
+                bail!(
+                    "public_url is required when oidc is configured (it defines the redirect URI)"
+                );
+            };
+            let client = OidcClient::new(oidc_config, origin)
+                .await
+                .context("invalid oidc configuration")?;
+            info!(redirect_uri = %client.redirect_uri(), "OIDC login enabled");
+            Some(Arc::new(client))
+        }
+        None => None,
+    };
+
     let options = effective_options(&config.default_options, &Default::default());
     info!(
         roms_path = %roms_path.display(),
         saves_path = %saves_path.display(),
         emulatorjs_path = %emulatorjs_path.display(),
+        address = %config.address,
         port = config.port,
         users = users.len(),
         systems = systems.len(),
@@ -198,10 +245,18 @@ pub(crate) async fn load_state(config_path: &Path) -> anyhow::Result<AppState> {
     );
 
     Ok(AppState {
+        address: config.address,
         port: config.port,
         users: Arc::new(users),
+        default_options: options,
         sessions: Arc::new(Mutex::new(HashMap::new())),
         login_limiter: Arc::new(LoginLimiter::new()),
+        password_checks: Arc::new(Semaphore::new(auth::MAX_CONCURRENT_PASSWORD_CHECKS)),
+        http: Arc::new(HttpSettings {
+            public_origin,
+            trusted_proxies: config.trusted_proxies,
+        }),
+        oidc,
         roms_path: Arc::new(roms_path),
         saves_path: Arc::new(saves_path),
         emulatorjs_path: Arc::new(emulatorjs_path),
@@ -209,8 +264,33 @@ pub(crate) async fn load_state(config_path: &Path) -> anyhow::Result<AppState> {
     })
 }
 
-async fn load_password_hash(username: &str, user: &UserConfig) -> anyhow::Result<String> {
-    let raw = match user.password_hash_source(username)? {
+/// Returns the `scheme://host[:port]` origin of `public_url`. BARP's routes
+/// are absolute, so only a root URL is supported.
+fn parse_public_url(raw: &str) -> anyhow::Result<String> {
+    let url = Url::parse(raw).with_context(|| format!("public_url is not a valid URL: {raw}"))?;
+    ensure!(
+        matches!(url.scheme(), "http" | "https"),
+        "public_url must be an http(s) URL: {raw}"
+    );
+    ensure!(
+        url.host_str().is_some()
+            && url.path() == "/"
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && url.username().is_empty()
+            && url.password().is_none(),
+        "public_url must be a bare origin such as https://roms.example.com (no path): {raw}"
+    );
+    Ok(url.origin().ascii_serialization())
+}
+
+async fn load_password_hash(
+    username: &str,
+    user: &UserConfig,
+    oidc_enabled: bool,
+) -> anyhow::Result<Option<String>> {
+    let raw = match user.password_hash_source(username, oidc_enabled)? {
+        PasswordHashSource::None => return Ok(None),
         PasswordHashSource::Inline(hash) => hash,
         PasswordHashSource::File(path) => fs::read_to_string(&path)
             .await
@@ -233,7 +313,7 @@ async fn load_password_hash(username: &str, user: &UserConfig) -> anyhow::Result
         parsed_hash.algorithm.as_str().starts_with("argon2"),
         "password hash for user {username} is not an Argon2 hash"
     );
-    Ok(raw)
+    Ok(Some(raw))
 }
 
 async fn verify_saves_writable(path: &Path) -> anyhow::Result<()> {
@@ -418,23 +498,223 @@ async fn content_page(state: &AppState, headers: &HeaderMap, path: &str) -> Resp
 mod tests {
     use super::*;
 
+    use axum::{body::Body, extract::ConnectInfo, http::Request};
+    use std::net::SocketAddr;
+    use tower::ServiceExt;
+
+    /// Argon2id of "correct horse" with tiny parameters so tests stay fast.
+    const TEST_HASH: &str =
+        "$argon2id$v=19$m=8,t=1,p=1$c2FsdHNhbHRzYWx0$4Smw+8uJE9vkMuQHTI8JCch07funn1w88/v1CwyXAOw";
+
+    fn test_state(saves_path: PathBuf, public_origin: Option<&str>) -> AppState {
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let emulatorjs_path = fixtures.join("emulatorjs/data");
+        let systems = SystemRegistry::new(&emulatorjs_path, &HashMap::new()).unwrap();
+        let options = effective_options(&Default::default(), &Default::default());
+        let users = ["alice", "bob"]
+            .into_iter()
+            .map(|name| {
+                (
+                    name.to_string(),
+                    User {
+                        username: name.to_string(),
+                        password_hash: Some(TEST_HASH.to_string()),
+                        options: options.clone(),
+                    },
+                )
+            })
+            .chain([(
+                "sso-only".to_string(),
+                User {
+                    username: "sso-only".to_string(),
+                    password_hash: None,
+                    options: options.clone(),
+                },
+            )])
+            .collect();
+        AppState {
+            address: "127.0.0.1".parse().unwrap(),
+            port: 0,
+            users: Arc::new(users),
+            default_options: options,
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+            login_limiter: Arc::new(LoginLimiter::new()),
+            password_checks: Arc::new(Semaphore::new(auth::MAX_CONCURRENT_PASSWORD_CHECKS)),
+            http: Arc::new(HttpSettings {
+                public_origin: public_origin.map(str::to_string),
+                trusted_proxies: Vec::new(),
+            }),
+            oidc: None,
+            roms_path: Arc::new(fixtures),
+            saves_path: Arc::new(saves_path),
+            emulatorjs_path: Arc::new(emulatorjs_path),
+            systems: Arc::new(systems),
+        }
+    }
+
+    fn request(method: &str, uri: &str) -> axum::http::request::Builder {
+        Request::builder().method(method).uri(uri)
+    }
+
+    async fn send(app: &Router, request: Request<Body>) -> Response {
+        let mut request = request;
+        request.extensions_mut().insert(ConnectInfo::<SocketAddr>(
+            "203.0.113.5:1234".parse().unwrap(),
+        ));
+        app.clone().oneshot(request).await.unwrap()
+    }
+
+    async fn login(app: &Router, username: &str, password: &str) -> Response {
+        send(
+            app,
+            request("POST", "/login")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("sec-fetch-site", "same-origin")
+                .body(Body::from(format!(
+                    "username={username}&password={}&next=%2Fnes",
+                    urlencoding::encode(password)
+                )))
+                .unwrap(),
+        )
+        .await
+    }
+
+    fn session_cookie(response: &Response) -> String {
+        let set_cookie = response
+            .headers()
+            .get(header::SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        set_cookie.split(';').next().unwrap().to_string()
+    }
+
+    fn temp_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("barp-test-{}", auth::new_token()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
     #[test]
     fn router_builds() {
         // axum validates route patterns at runtime; this catches syntax drift
         // (e.g. `/*path` vs `/{*path}`) at test time instead of on startup.
-        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-        let emulatorjs_path = fixtures.join("emulatorjs/data");
-        let systems = SystemRegistry::new(&emulatorjs_path, &HashMap::new()).unwrap();
-        let _ = router(AppState {
-            port: 0,
-            users: Arc::new(HashMap::new()),
-            sessions: Arc::new(Mutex::new(HashMap::new())),
-            login_limiter: Arc::new(LoginLimiter::new()),
-            roms_path: Arc::new(fixtures.clone()),
-            saves_path: Arc::new(fixtures),
-            emulatorjs_path: Arc::new(emulatorjs_path),
-            systems: Arc::new(systems),
-        });
+        let _ = router(test_state(PathBuf::from("/nonexistent"), None));
+    }
+
+    #[test]
+    fn public_url_must_be_a_bare_origin() {
+        assert_eq!(
+            parse_public_url("https://roms.example.com").unwrap(),
+            "https://roms.example.com"
+        );
+        assert_eq!(
+            parse_public_url("https://roms.example.com/").unwrap(),
+            "https://roms.example.com"
+        );
+        assert_eq!(
+            parse_public_url("http://localhost:3000").unwrap(),
+            "http://localhost:3000"
+        );
+        assert!(parse_public_url("https://roms.example.com/barp").is_err());
+        assert!(parse_public_url("ftp://roms.example.com").is_err());
+        assert!(parse_public_url("roms.example.com").is_err());
+    }
+
+    #[tokio::test]
+    async fn password_login_sets_hardened_cookie_and_session() {
+        let saves = temp_dir();
+        let app = router(test_state(saves.clone(), Some("https://roms.example.com")));
+
+        let response = login(&app, "alice", "correct horse").await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(response.headers()[header::LOCATION], "/nes");
+        let set_cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+        assert!(set_cookie.contains("HttpOnly"));
+        assert!(set_cookie.contains("Secure"));
+        assert!(set_cookie.contains("SameSite=Lax"));
+        assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+
+        for (user, password) in [
+            ("alice", "wrong"),
+            ("nobody", "correct horse"),
+            ("sso-only", ""),
+        ] {
+            let response = login(&app, user, password).await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{user}");
+        }
+        std::fs::remove_dir_all(saves).unwrap();
+    }
+
+    #[tokio::test]
+    async fn rejects_cross_site_posts() {
+        let app = router(test_state(PathBuf::from("/nonexistent"), None));
+        let response = send(
+            &app,
+            request("POST", "/login")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("sec-fetch-site", "same-site")
+                .body(Body::from("username=alice&password=correct+horse"))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn saves_are_isolated_per_user() {
+        let saves = temp_dir();
+        let app = router(test_state(saves.clone(), None));
+        let alice = session_cookie(&login(&app, "alice", "correct horse").await);
+        let bob = session_cookie(&login(&app, "bob", "correct horse").await);
+
+        let put = send(
+            &app,
+            request("PUT", "/api/saves/nes/Game.srm")
+                .header(header::COOKIE, &alice)
+                .body(Body::from("alice-save"))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(put.status(), StatusCode::NO_CONTENT);
+        assert!(saves.join("alice/nes/Game.srm").is_file());
+
+        let get = |cookie: Option<String>, path: &'static str| {
+            let mut builder = request("GET", path);
+            if let Some(cookie) = cookie {
+                builder = builder.header(header::COOKIE, cookie);
+            }
+            builder.body(Body::empty()).unwrap()
+        };
+        let own = send(&app, get(Some(alice.clone()), "/api/saves/nes/Game.srm")).await;
+        assert_eq!(own.status(), StatusCode::OK);
+        assert_eq!(own.headers()[header::CACHE_CONTROL], "no-store");
+        let other = send(&app, get(Some(bob), "/api/saves/nes/Game.srm")).await;
+        assert_eq!(other.status(), StatusCode::NOT_FOUND);
+        let anonymous = send(&app, get(None, "/api/saves/nes/Game.srm")).await;
+        assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+        let traversal = send(
+            &app,
+            get(
+                Some(alice.clone()),
+                "/api/saves/nes/..%2F..%2Fbob%2FGame.srm",
+            ),
+        )
+        .await;
+        assert!(traversal.status().is_client_error());
+
+        let logout = send(
+            &app,
+            request("POST", "/logout")
+                .header(header::COOKIE, &alice)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(logout.status(), StatusCode::SEE_OTHER);
+        let after = send(&app, get(Some(alice), "/api/saves/nes/Game.srm")).await;
+        assert_eq!(after.status(), StatusCode::UNAUTHORIZED);
+        std::fs::remove_dir_all(saves).unwrap();
     }
 
     #[test]

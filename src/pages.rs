@@ -211,9 +211,22 @@ pub(crate) fn render_play_page(
     )
 }
 
-pub(crate) fn render_login_page(next: &str, error: Option<&str>) -> String {
+pub(crate) fn render_login_page(next: &str, error: Option<&str>, sso: Option<&str>) -> String {
     let error_html = error
         .map(|message| format!("<p class=\"error\">{}</p>", escape_html(message)))
+        .unwrap_or_default();
+    let sso_html = sso
+        .map(|name| {
+            format!(
+                "<a class=\"sso\" href=\"{href}\">Sign in with {name}</a>\n      <p class=\"divider\">or</p>",
+                href = escape_html(&format!(
+                    "{}?next={}",
+                    crate::oidc::LOGIN_PATH,
+                    urlencoding::encode(next)
+                )),
+                name = escape_html(name),
+            )
+        })
         .unwrap_or_default();
     format!(
         r#"<!doctype html>
@@ -265,12 +278,24 @@ pub(crate) fn render_login_page(next: &str, error: Option<&str>) -> String {
       input:focus {{ border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; }}
       button {{ background: var(--accent); color: light-dark(#ffffff, #101214); cursor: pointer; font-weight: 600; }}
       .error {{ color: var(--error); }}
+      .sso {{
+        display: block;
+        padding: .6rem .7rem;
+        border-radius: .4rem;
+        background: var(--accent);
+        color: light-dark(#ffffff, #101214);
+        font-weight: 600;
+        text-align: center;
+        text-decoration: none;
+      }}
+      .divider {{ color: var(--muted); text-align: center; }}
     </style>
   </head>
   <body>
     <main>
       <h1>BARP</h1>
       {error_html}
+      {sso_html}
       <form method="post" action="/login">
         <input type="hidden" name="next" value="{next}">
         <label>Username <input name="username" autocomplete="username" required></label>
@@ -281,6 +306,7 @@ pub(crate) fn render_login_page(next: &str, error: Option<&str>) -> String {
   </body>
 </html>"#,
         error_html = error_html,
+        sso_html = sso_html,
         next = escape_html(next),
     )
 }

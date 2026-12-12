@@ -7,7 +7,7 @@ use axum::{
     body::{Body, Bytes},
     extract::{Path as AxumPath, State},
     http::{
-        header::{self, HeaderMap},
+        header::{self, HeaderMap, HeaderValue},
         StatusCode,
     },
     response::Response,
@@ -45,7 +45,12 @@ pub(crate) async fn get_save(
     validate_system_path(&state.systems, &path)?;
     validate_save_path(&path)?;
     let save_path = user_save_path(&state, &user.username, &path)?;
-    stream_file(save_path, headers).await
+    let mut response = stream_file(save_path, headers).await?;
+    // Saves change under the same URL; never let a cache hand back an old one.
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(response)
 }
 
 pub(crate) async fn put_save(
